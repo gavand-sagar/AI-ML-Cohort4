@@ -1,0 +1,10 @@
+Lab sessions run every Saturday and Sunday from 10 AM to 1 PM on Zoom.
+Assignments must be submitted on GitHub before Sunday 11 PM.
+Late assignments lose 10 percent of marks for every day they are late.
+The final project is due on 15 January and must use PyTorch.
+In Lab14 a single layer network failed on XOR and a hidden layer with ReLU solved it.
+In Lab15 the digit classifier reached 98 percent accuracy on test images.
+The saved digit model file is called Lab15_digits_model.pt.
+To install PyTorch run pip install torch in the terminal.
+Doubts can be asked in the WhatsApp group or during the Monday doubt session at 8 PM.
+The course certificate is given to students who complete 80 percent of the labs.
