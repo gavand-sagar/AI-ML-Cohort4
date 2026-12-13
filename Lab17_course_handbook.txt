@@ -1,0 +1,19 @@
+AI-ML Cohort 4 - Course Handbook
+
+Schedule
+Sat and sunday - 7pm to 8pm
+
+Final Project
+The final project is due on 15 January. It must use PyTorch and include a README that explains the dataset, the model and the results. Teams of up to 3 students are allowed. The best three projects are showcased in the closing session.
+
+Doubts and Support
+Doubts can be asked in the WhatsApp group at any time or during week
+
+Setup
+Python 3.11 or newer is recommended. Install PyTorch with pip install torch. For the RAG labs install Ollama from ollama.com, then run ollama pull gemma3:1b and ollama pull nomic-embed-text. A laptop with 8 GB RAM is enough for every lab.
+
+Labs So Far
+17 python labs so Far
+
+Trainers
+Sagar: python

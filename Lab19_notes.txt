@@ -1,0 +1,1 @@
+learn what are CPU, GPU, TPU, NPU, DPU

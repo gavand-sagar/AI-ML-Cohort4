@@ -1,101 +1,108 @@
-# =====================================================================
-# Lab18 - From Prompts to Agents
-# =====================================================================
-# An LLM can only write TEXT. So how can it check marks, do maths or save a file?
+# Lab18 - From prompts to agents
 #
-#   1. PROMPT   change the prompt -> the output changes
-#   2. FORMAT   ask for a precise format -> get a predictable output
-#   3. JSON     make that format JSON -> Python can read it
-#   4. TOOL     JSON says WHICH function to run -> Python runs it
-#   5. AGENT    put step 4 in a loop until the job is done
+# An LLM can only write text. It cannot open a file or look up marks.
+# Today we make it reply in JSON, and our Python code does the work.
 #
-# Needs:  pip install requests
-#         Ollama running locally:  ollama pull gemma3:1b     (demos 1-3)
-#                                  ollama pull qwen3:4b      (demos 4-6, better at decisions)
-# =====================================================================
+# pip install requests
+# ollama pull gemma3:1b
+# ollama pull qwen3:4b
 
 import json
 import re
 import requests
 
 OLLAMA = "http://localhost:11434"
-SMALL = "gemma3:1b"                                # fast, good enough to write text
-SMART = "qwen3:4b"                                 # slower, but can pick the right tool
+SMALL = "gemma3:1b"
+SMART = "qwen3:4b"     # slower, but better at choosing the right tool
 
 
 def chat(messages, model=SMALL, schema=None, temperature=0.8, max_tokens=400):
-    body = {"model": model, "messages": messages, "stream": False,
-            "options": {"temperature": temperature,     # 0 = steady, higher = more random
-                        "num_predict": max_tokens}}     # stop after this many tokens (saves time)
+    body = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "options": {"temperature": temperature, "num_predict": max_tokens},
+    }
     if schema:
-        body["format"] = schema                    # Ollama forces the output into this JSON shape
+        body["format"] = schema
     if model.startswith("qwen3"):
-        body["think"] = False                      # skip the long "thinking" text, answer directly
+        body["think"] = False    # qwen3 writes a long thinking text first, we skip it
     r = requests.post(f"{OLLAMA}/api/chat", json=body)
     r.raise_for_status()
     return r.json()["message"]["content"].strip()
 
 
-def ask(prompt, **kw):                             # one question, one answer
-    return chat([{"role": "user", "content": prompt}], **kw)
+def ask(prompt, **options):
+    return chat([{"role": "user", "content": prompt}], **options)
 
 
-# =====================================================================
-# DEMO 1 - Same topic, different prompt -> different output
-# =====================================================================
-print("\n========== DEMO 1: The prompt changes the output ==========")
-for p in ["What is Python?",
-          "What is Python? Answer in one short sentence.",
-          "What is Python? Explain to a 5 year old in one sentence.",
-          "What is Python? Give exactly 3 bullet points, max 5 words each."]:
-    print(f"\nPROMPT: {p}\n{ask(p, max_tokens=80)}")   # cut long answers short
+############################################
+# 1. Same question, different prompts
+
+prompts = [
+    "What is Python?",
+    "What is Python? Answer in one short sentence.",
+    "What is Python? Explain to a 5 year old in one sentence.",
+    "What is Python? Give exactly 3 bullet points, max 5 words each.",
+]
+for p in prompts:
+    print("\nPrompt:", p)
+    print(ask(p, max_tokens=80))
 
 
-# =====================================================================
-# DEMO 2 - A precise format -> a predictable output
-# =====================================================================
-print("\n========== DEMO 2: Loose vs precise format ==========")
+############################################
+# 2. Ask for a fixed format
+# Run both prompts 3 times and compare.
+
 review = "The trainer was great and I finally understood neural networks!"
+
 loose = f"What do you think about this review? {review}"
+precise = f"""Classify the review. Reply with ONLY one word: POSITIVE or NEGATIVE. No explanation.
+
+Review: {review}"""
+
+print("\nLoose prompt:")
+for i in range(3):
+    print(i + 1, ask(loose, max_tokens=30).replace("\n", " "))
+
+print("\nPrecise prompt:")
+for i in range(3):
+    print(i + 1, ask(precise))
 
 
-precise = ("Classify the review. Reply with ONLY one word: POSITIVE or NEGATIVE. "
-           f"No explanation.\n\nReview: {review}")
+############################################
+# 3. Ask for JSON
 
-print("LOOSE prompt, 3 runs (different every time, code can't use it):")
-for _ in range(3):
-    print("  ->", ask(loose, max_tokens=30).replace("\n", " "), "...")
-print("PRECISE prompt, 3 runs (same shape, code CAN use it):")
-for _ in range(3):
-    print("  ->", ask(precise))
-
-
-# =====================================================================
-# DEMO 3 - Make that format JSON -> text becomes data
-# =====================================================================
-print("\n========== DEMO 3: JSON output ==========")
 message = "Hi, I am Priya from Pune. I am 24 and I want to join the AI course."
-prompt = ('Extract the details from the message. Reply with ONLY JSON like '
-          '{"name": "...", "city": "...", "age": 0}\n\nMessage: ' + message)
+prompt = f"""Extract the details from the message. Reply with ONLY JSON like {{"name": "...", "city": "...", "age": 0}}
 
-print("A) Asking nicely in the prompt:")
-print(ask(prompt))                                 # often wrapped in ```json ... ``` -> json.loads would crash
+Message: {message}"""
 
-# A prompt is a REQUEST, not a guarantee. A schema is enforced while the model writes.
-# It guarantees the SHAPE only - the values inside can still be wrong!
-PERSON = {"type": "object",
-          "properties": {"name": {"type": "string"}, "city": {"type": "string"}, "age": {"type": "integer"}},
-          "required": ["name", "city", "age"]}
-print("B) Prompt + schema:")
-person = json.loads(ask(prompt, schema=PERSON, temperature=0))
-print("  ", person)
-print(f"   Python can use it now: {person['name']} will be {person['age'] + 1} next year")
+# The model often adds ```json around the answer, and then json.loads() fails.
+print("\nOnly prompt:")
+print(ask(prompt))
+
+# With a schema, Ollama allows only this structure.
+# The values can still be wrong, so check them if they matter.
+person_schema = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "city": {"type": "string"},
+        "age": {"type": "integer"},
+    },
+    "required": ["name", "city", "age"],
+}
+person = json.loads(ask(prompt, schema=person_schema, temperature=0))
+print("\nPrompt + schema:")
+print(person)
+print(person["name"], "will be", person["age"] + 1, "next year")
 
 
-# =====================================================================
-# DEMO 4 - JSON as a DECISION: the LLM picks a tool, Python runs it
-# =====================================================================
-print("\n========== DEMO 4: One tool call ==========")
+############################################
+# 4. Tools
+# The LLM replies with the name of a function and its input. We run the function.
+
 MARKS = {"priya": [18, 15, 20], "rahul": [12, 9, 14], "amit": [20, 19, 17]}
 
 
@@ -103,13 +110,16 @@ def get_marks(name):
     return str(MARKS.get(name.strip().lower(), f"no student called {name}"))
 
 
-def calculator(expression):                        # only digits and + - * / ( ) allowed: never eval() raw LLM text
+def calculator(expression):
+    # eval() can run any Python code, so allow only numbers and + - * / ( )
     if not re.fullmatch(r"[\d\s.+\-*/()]+", expression) or "**" in expression:
         return "error: only numbers and + - * / ( ) are allowed"
     return str(round(eval(expression), 2))
 
+
 def take_user_input(msg):
     return input(msg)
+
 
 def save_note(text):
     with open("Lab18_notes.txt", "a", encoding="utf-8") as f:
@@ -117,7 +127,12 @@ def save_note(text):
     return "saved to Lab18_notes.txt"
 
 
-TOOLS = {"take_user_input":take_user_input,"get_marks": get_marks, "calculator": calculator, "save_note": save_note,}
+TOOLS = {
+    "take_user_input": take_user_input,
+    "get_marks": get_marks,
+    "calculator": calculator,
+    "save_note": save_note,
+}
 
 SYSTEM = """You are an assistant that solves tasks step by step using tools.
 
@@ -125,7 +140,7 @@ Tools:
 - get_marks: input is ONE student name, returns the list of that student's marks
 - calculator: input is a maths expression with only numbers and + - * / ( ), like (10+20)/2
 - save_note: input is the text to save. ONLY for tasks that contain the word "save" or "note"
-- take_user_input: takes input from user 
+- take_user_input: ask the user a question. Use ONLY if the task is missing some information. Input is the question
 - finish: input is the final answer for the user, as a full sentence
 
 Reply with ONLY JSON: {"thought": "one short sentence: what is done, what is still left", "action": "tool name", "input": "tool input"}
@@ -136,80 +151,82 @@ Rules:
 - If a tool finds nothing, use finish and tell the user.
 - When every part of the task is done, use finish."""
 
-STEP = {"type": "object",
-        "properties": {"thought": {"type": "string", "maxLength": 200},   # short = faster
-                       "action": {"type": "string", "enum": list(TOOLS) + ["finish"]},
-                       "input": {"type": "string"}},
-        "required": ["thought", "action", "input"]}
+step_schema = {
+    "type": "object",
+    "properties": {
+        "thought": {"type": "string", "maxLength": 200},
+        "action": {"type": "string", "enum": list(TOOLS) + ["finish"]},
+        "input": {"type": "string"},
+    },
+    "required": ["thought", "action", "input"],
+}
 
 
-def decide(messages):                              # the BRAIN: returns a dict, runs nothing
-    return json.loads(chat(messages, model=SMART, schema=STEP, temperature=0))
+def decide(messages):
+    reply = chat(messages, model=SMART, schema=step_schema, temperature=0)
+    return json.loads(reply)
 
 
-def run_tool(step):                                # the HANDS: plain Python, no AI here
+def run_tool(step):
     try:
-        return TOOLS[step["action"]](step["input"])
+        tool = TOOLS[step["action"]]
+        return tool(step["input"])
     except Exception as e:
-        return f"error: {e}"                       # the LLM reads the error and can try again
+        return f"error: {e}"    # the LLM gets this message and can try again
 
 
-step = decide([{"role": "system", "content": SYSTEM},
-               {"role": "user", "content": "What marks did Priya get?"}])
-print("LLM decided :", step)
-print("Python ran  :", run_tool(step))
-print("-> The LLM never ran anything. It only wrote JSON. OUR code did the work.")
+step = decide([
+    {"role": "system", "content": SYSTEM},
+    {"role": "user", "content": "What marks did Priya get?"},
+])
+print("\nLLM replied:", step)
+print("Tool result:", run_tool(step))
 
 
-# =====================================================================
-# DEMO 5 - AGENT = the same thing in a LOOP
-# =====================================================================
-#        +--> LLM decides (JSON) --> Python runs tool --> result goes back --+
-#        +-------------------------------------------------------------------+
-#                         until action == "finish"
-print("\n========== DEMO 5: The agent loop ==========")
+############################################
+# 5. Agent
+# Same as above, but in a loop. We send every result back to the LLM
+# and it chooses the next step, until it says finish.
 
-
-def agent(task, max_steps=8):                      # max_steps: a safety stop, so it can't loop forever
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task}]
-    for n in range(1, max_steps + 1):
+def agent(task, max_steps=8):
+    messages = [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": task},
+    ]
+    for i in range(max_steps):    # a limit, in case it never says finish
         step = decide(messages)
-        print(f"  step {n}: {step['action']}({step['input']})   # {step['thought']}")
+        print(f"{i + 1}. {step['action']}: {step['input']}")
+        print("   thought:", step["thought"])
         if step["action"] == "finish":
             return step["input"]
+
         result = run_tool(step)
-        print(f"          result: {result}")
-        messages.append({"role": "assistant", "content": json.dumps(step)})   # MEMORY: what it did
-        messages.append({"role": "user", "content": f"RESULT: {result}"})     #         what happened
+        print("   result:", result)
+
+        # the LLM remembers nothing between calls, so we add each step to messages
+        messages.append({"role": "assistant", "content": json.dumps(step)})
+        messages.append({"role": "user", "content": f"RESULT: {result}"})
     return "Stopped: too many steps."
 
 
-for task in ["What is Priya's average mark?",
-             "Who has the higher total, Rahul or Amit? Save the answer in my notes."]:
-    print("\nTASK:", task)
-    print("ANSWER:", agent(task))
+tasks = [
+    "What is Priya's average mark?",
+    "Who has the higher total, Rahul or Amit? Save the answer in my notes.",
+]
+for task in tasks:
+    print("\nTask:", task)
+    print("Answer:", agent(task))
 
-
-# =====================================================================
-# DEMO 6 - Your turn: talk to the agent
-# =====================================================================
-print("\n========== DEMO 6: Try it (empty line to stop) ==========")
 while True:
-    task = input("\nTask: ").strip()
+    task = input("\nYour task (Enter to stop): ").strip()
     if not task:
         break
-    print("ANSWER:", agent(task))
+    print("Answer:", agent(task))
 
 
-# =====================================================================
-# TRY IT YOURSELF
-# =====================================================================
-# 1. Set SMART = "gemma3:1b". Where does the agent go wrong? The JSON is still valid - why?
-# 2. Add a tool: today() that returns the date. Update TOOLS and the list in SYSTEM.
-# 3. Ask for a student who doesn't exist. What does the agent do with that result?
-# 4. Turn Lab17's retrieve() into a tool -> now you have an agent that can do RAG!
-
-print("\nTakeaway:")
-print("  - A precise prompt gives predictable output. A schema guarantees the JSON shape, not the facts.")
-print("  - JSON is the bridge between the LLM (text) and Python (actions).")
-print("  - Agent = LLM + tools + memory + loop.")
+############################################
+# Practice
+# 1. Set SMART = "gemma3:1b" and run again. Where does the agent go wrong?
+# 2. Add a tool today() that returns the date. You need to change TOOLS and SYSTEM.
+# 3. Ask for the marks of a student who is not in MARKS.
+# 4. Make retrieve() from Lab17 a tool, so the agent can search the handbook.

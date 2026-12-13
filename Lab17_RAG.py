@@ -1,147 +1,129 @@
-# =====================================================================
-# Lab17 - RAG end to end: Chunk -> Embed -> Store -> Retrieve -> Generate
-# =====================================================================
-# Lab16 averaged GloVe word vectors and searched 10 one-line notes.
-# Real RAG works on real documents, so today we build the full pipeline:
+# Lab17 - RAG on a real document
 #
-#   1. LOAD     read a document (Lab17_course_handbook.txt)
-#   2. CHUNK    split it into small overlapping pieces
-#   3. EMBED    turn each chunk into a vector with a SENTENCE embedding model
-#   4. STORE    keep vectors in a tiny vector database (a numpy matrix)
-#   5. RETRIEVE embed the question, find the top-k closest chunks
-#   6. GENERATE give those chunks to the LLM, ask it to cite them
-#   7. GUARD    if nothing is relevant enough, say "I don't know"
+# In Lab16 we searched 10 short notes. Today we use a full handbook,
+# so we first have to cut it into pieces (chunks).
 #
-# Needs:  pip install numpy requests
-#         Ollama running locally:  ollama pull gemma3:1b
-#                                  ollama pull nomic-embed-text
-# =====================================================================
+# pip install numpy requests
+# ollama pull gemma3:1b
+# ollama pull nomic-embed-text
+#
+# Run this from the folder that has Lab17_course_handbook.txt
 
 import numpy as np
 import requests
 
 OLLAMA = "http://localhost:11434"
-LLM = "gemma3:1b"                                  # the model that writes answers
-EMBEDDER = "nomic-embed-text"                      # the model that makes vectors (768 numbers)
+LLM = "gemma3:1b"
+EMBEDDER = "nomic-embed-text"
 
 
-# =====================================================================
-# STEP 1 - LOAD the document
-# =====================================================================
-print("\n========== STEP 1: Load ==========")
+############################################
+# 1. Load the document
+
 text = open("Lab17_course_handbook.txt", encoding="utf-8").read()
-print(f"document: {len(text)} characters, {len(text.split())} words")
+print("words in document:", len(text.split()))
 
 
-# =====================================================================
-# STEP 2 - CHUNK: an LLM can't read a whole library, so cut it into pieces
-# =====================================================================
-# Too big  -> one chunk holds many topics, the match gets blurry.
-# Too small -> a sentence loses its context ("It must use PyTorch" - what is "it"?).
-# OVERLAP keeps a bit of the previous chunk so ideas are not cut in half.
-print("\n========== STEP 2: Chunk ==========")
+############################################
+# 2. Cut it into chunks
+# Each chunk repeats the last 10 words of the previous one,
+# so a sentence cut at the end of a chunk is not lost.
 
-
-def chunk(text, size=40, overlap=10):              # size/overlap in words
+def chunk(text, size=40, overlap=10):
     words = text.split()
-    step = size - overlap
-    return [" ".join(words[i:i + size]) for i in range(0, max(len(words) - overlap, 1), step)]
+    chunks = []
+    for start in range(0, max(len(words) - overlap, 1), size - overlap):
+        chunks.append(" ".join(words[start:start + size]))
+    return chunks
 
 
 chunks = chunk(text)
-print(f"{len(chunks)} chunks of ~40 words (10 words overlap)")
-for i, c in enumerate(chunks[:]):
-    print(f"  [{i}] {c[:90]}...")
+print("\nchunks:", len(chunks))
+for i, c in enumerate(chunks):
+    print(i, c[:90])
 
 
-# =====================================================================
-# STEP 3 - EMBED: a sentence model reads the WHOLE chunk, word order included
-# =====================================================================
-# Lab16 averaged word vectors: "dog bites man" == "man bites dog".
-# A sentence embedding model is a small neural network trained so that
-# texts with the same meaning land close together.
-print("\n========== STEP 3: Embed ==========")
-
+############################################
+# 3. Convert every chunk to a vector
+# In Lab16 we took the average of word vectors, so "dog bites man" and
+# "man bites dog" came out the same. This model reads the full sentence.
 
 def embed(texts):
     r = requests.post(f"{OLLAMA}/api/embed", json={"model": EMBEDDER, "input": texts})
+    r.raise_for_status()
     v = np.array(r.json()["embeddings"], dtype=np.float32)
-    return v / np.linalg.norm(v, axis=1, keepdims=True)   # unit length -> dot product = cosine
+    # make every vector length 1, then dot product gives cosine similarity
+    return v / np.linalg.norm(v, axis=1, keepdims=True)
 
 
 vectors = embed(chunks)
-print("vector matrix shape:", vectors.shape, " (chunks x numbers per chunk)")
+print("\nvectors shape:", vectors.shape)
 
-
-# =====================================================================
-# STEP 4 - STORE: our "vector database" is just that matrix + the chunk text
-# =====================================================================
-# Chroma / FAISS / pgvector do the same thing, plus fast search over millions of rows.
-print("\n========== STEP 4: Store ==========")
+# A vector database like Chroma or FAISS also stores vectors and searches them.
+# For a small file a numpy array is enough.
 np.save("Lab17_vectors.npy", vectors)
-print("saved Lab17_vectors.npy - next run could load it instead of re-embedding")
 
 
-# =====================================================================
-# STEP 5 - RETRIEVE: one matrix multiply scores the question against every chunk
-# =====================================================================
-print("\n========== STEP 5: Retrieve ==========")
-
+############################################
+# 4. Find the chunks closest to the question
 
 def retrieve(question, k=3):
     q = embed([question])[0]
-    scores = vectors @ q                           # cosine similarity with ALL chunks at once
-    best = np.argsort(scores)[::-1][:k]
+    scores = vectors @ q
+    best = np.argsort(scores)[::-1][:k]    # highest score first
     return [(int(i), float(scores[i])) for i in best]
 
 
-question = "Can I still submit my assignment 4 days late?"
-print("Q:", question)
-for i, s in retrieve(question):
-    print(f"  chunk {i:2d}  score {s:.2f} | {chunks[i][:80]}...")
+question = "How many students can be in a project team?"
+print("\nQuestion:", question)
+for i, score in retrieve(question):
+    print(round(score, 2), "chunk", i, "-", chunks[i][:80])
 
 
-# =====================================================================
-# STEP 6 + 7 - GENERATE with citations, and GUARD against irrelevant questions
-# =====================================================================
-print("\n========== STEP 6/7: Generate + Guard ==========")
-MIN_SCORE = 0.2                                   # tune this: below it, no chunk is really relevant
+############################################
+# 5. Give those chunks to the LLM and get the answer
+
+MIN_SCORE = 0.2    # if the best chunk scores below this, we don't ask the LLM
 
 
 def ask_llm(prompt):
     r = requests.post(f"{OLLAMA}/api/generate", json={"model": LLM, "prompt": prompt, "stream": False})
+    r.raise_for_status()
     return r.json()["response"].strip()
 
 
 def rag(question):
     hits = retrieve(question)
-    if hits[0][1] < MIN_SCORE:                     # GUARD: don't let the LLM make things up
+    if hits[0][1] < MIN_SCORE:
         return "I don't know - the handbook doesn't cover that.", []
-    context = "\n".join(f"[{i}] {chunks[i]}" for i, _ in hits)
-    prompt = ("You answer questions about a course using ONLY the numbered sources below.\n"
-              "Answer in one or two sentences and cite the source numbers like [3].\n"
-              "If the sources do not contain the answer, say you don't know.\n\n"
-              f"Sources:\n{context}\n\nQuestion: {question}\nAnswer:")
-    return ask_llm(prompt), [i for i, _ in hits]
+
+    context = ""
+    for i, score in hits:
+        context += f"[{i}] {chunks[i]}\n"
+
+    prompt = f"""You answer questions about a course using ONLY the numbered sources below.
+Answer in one or two sentences and cite the source numbers like [3].
+If the sources do not contain the answer, say you don't know.
+
+Sources:
+{context}
+Question: {question}
+Answer:"""
+    return ask_llm(prompt), [i for i, score in hits]
 
 
 while True:
-    print('=============\n\n\n\n')     # off-topic -> should hit the guard
-    q = input("Ask:")
+    q = input("\nAsk (Enter to stop): ").strip()
+    if not q:
+        break
     answer, sources = rag(q)
-    print(f"\nQ: {q}\n  A: {answer}\n  sources: {sources}")
+    print("Answer:", answer)
+    print("Chunks used:", sources)
 
 
-# =====================================================================
-# TRY IT YOURSELF
-# =====================================================================
-# 1. Change chunk size to 15 and to 150. Which questions get worse? Why?
-# 2. Set overlap=0. Look for an answer that now gets split across two chunks.
-# 3. Raise MIN_SCORE to 0.75. Which real questions now get "I don't know"?
-# 4. Add your own section to the handbook and ask about it - no retraining needed!
-
-print("\nTakeaway:")
-print("  - RAG pipeline = Load -> Chunk -> Embed -> Store -> Retrieve -> Generate.")
-print("  - Chunk size and overlap decide what the retriever CAN find.")
-print("  - Sentence embeddings beat averaged word vectors: they read the whole sentence.")
-print("  - Cite sources and refuse when nothing matches - that's what makes RAG trustworthy.")
+############################################
+# Practice
+# 1. Change the chunk size to 15, then 150. Which answers get worse?
+# 2. Ask "What is the capital of Australia?". Print the score of the best chunk
+#    and find a MIN_SCORE that stops this question but not the real ones.
+# 3. Add a new section to the handbook and ask a question about it.
